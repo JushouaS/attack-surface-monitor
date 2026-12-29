@@ -1,0 +1,89 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: asm-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-asm_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_local_env}
+      POSTGRES_DB: ${POSTGRES_DB:-attack_surface_monitor}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - scan_lab
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asm_user} -d ${POSTGRES_DB:-attack_surface_monitor}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  monitor-api:
+    build:
+      context: ./monitor-api
+    container_name: asm-monitor-api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://asm_user:change_me_in_local_env@postgres:5432/attack_surface_monitor}
+      API_HOST: ${API_HOST:-0.0.0.0}
+      API_PORT: ${API_PORT:-8000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SCAN_TARGETS: ${SCAN_TARGETS:-lab-web,lab-ssh}
+      SCAN_INTERVAL_MINUTES: ${SCAN_INTERVAL_MINUTES:-60}
+      ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      NMAP_TIMEOUT_SECONDS: ${NMAP_TIMEOUT_SECONDS:-120}
+      TLS_EXPIRY_WARNING_DAYS: ${TLS_EXPIRY_WARNING_DAYS:-14}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      ALERT_COOLDOWN_SECONDS: ${ALERT_COOLDOWN_SECONDS:-3600}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - scan_lab
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: asm-dashboard
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - monitor-api
+    networks:
+      - scan_lab
+    restart: unless-stopped
+
+  lab-web:
+    image: nginx:alpine
+    container_name: asm-lab-web
+    volumes:
+      - ./lab-targets/lab-web/index.html:/usr/share/nginx/html/index.html:ro
+    expose:
+      - "80"
+    networks:
+      - scan_lab
+    restart: unless-stopped
+
+  lab-ssh:
+    build:
+      context: ./lab-targets/lab-ssh
+    container_name: asm-lab-ssh
+    expose:
+      - "2222"
+    networks:
+      - scan_lab
+    restart: unless-stopped
+
+networks:
+  scan_lab:
+    driver: bridge
+
+volumes:
+  postgres_data:
